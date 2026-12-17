@@ -9,6 +9,9 @@ struct AnywayApp: App {
     @State private var showModMenu = false
     @State private var isAtChatList = true
 
+    @State private var userAvatarURL: String = ""
+    @State private var userNickname: String = "Мой профиль"
+
     @AppStorage("mod_custom_theme") private var customTheme = true
     @AppStorage("mod_liquid_glass") private var liquidGlass = true
     @AppStorage("mod_anti_delete") private var antiDelete = true
@@ -46,6 +49,8 @@ struct AnywayApp: App {
                     gradHex2: $gradHex2,
                     gradHex3: $gradHex3,
                     isAtChatList: $isAtChatList,
+                    userAvatarURL: $userAvatarURL,
+                    userNickname: $userNickname,
                     onOpenMods: {
                         haptic(.medium)
                         showModMenu = true
@@ -56,6 +61,8 @@ struct AnywayApp: App {
                 if isSplashFinished && dockEnabled && isAtChatList {
                     LiquidGlassDock(
                         liquidGlass: liquidGlass,
+                        avatarURL: userAvatarURL,
+                        nickname: userNickname,
                         onProfileTap: {
                             haptic(.light)
                             webBridge.triggerAction("openProfile")
@@ -131,6 +138,8 @@ final class WebBridgeController: ObservableObject {
 }
 struct LiquidGlassDock: View {
     let liquidGlass: Bool
+    let avatarURL: String
+    let nickname: String
     var onProfileTap: () -> Void
     var onModsTap: () -> Void
     var onSettingsTap: () -> Void
@@ -139,25 +148,35 @@ struct LiquidGlassDock: View {
         HStack(spacing: 12) {
             Button(action: onProfileTap) {
                 HStack(spacing: 10) {
-                    ZStack {
-                        Circle()
-                            .fill(LinearGradient(colors: [.purple, .pink], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .frame(width: 34, height: 34)
-                        Image(systemName: "person.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(.white)
+                    if let url = URL(string: avatarURL), !avatarURL.isEmpty {
+                        AsyncImage(url: url) { phase in
+                            if let image = phase.image {
+                                image
+                                    .resizable()
+                                    .scaledToFill()
+                            } else {
+                                fallbackAvatar
+                            }
+                        }
+                        .frame(width: 36, height: 36)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 0.8))
+                    } else {
+                        fallbackAvatar
                     }
+
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Мой профиль")
+                        Text(nickname.isEmpty ? "Мой профиль" : nickname)
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(.white)
-                        Text("AnywayChat")
+                            .lineLimit(1)
+                        Text("Мой профиль")
                             .font(.system(size: 11))
                             .foregroundColor(.white.opacity(0.65))
                     }
                 }
-                .padding(.vertical, 6)
-                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .padding(.horizontal, 6)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -230,6 +249,17 @@ struct LiquidGlassDock: View {
                 )
         )
         .shadow(color: .black.opacity(0.45), radius: 16, x: 0, y: 8)
+    }
+
+    private var fallbackAvatar: some View {
+        ZStack {
+            Circle()
+                .fill(LinearGradient(colors: [.purple, .pink], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 36, height: 36)
+            Image(systemName: "person.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.white)
+        }
     }
 }
 
@@ -351,10 +381,17 @@ struct WebView: UIViewRepresentable {
     @Binding var gradHex2: String
     @Binding var gradHex3: String
     @Binding var isAtChatList: Bool
+    @Binding var userAvatarURL: String
+    @Binding var userNickname: String
     var onOpenMods: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onOpenMods: onOpenMods, isAtChatList: $isAtChatList)
+        Coordinator(
+            onOpenMods: onOpenMods,
+            isAtChatList: $isAtChatList,
+            userAvatarURL: $userAvatarURL,
+            userNickname: $userNickname
+        )
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -416,60 +453,106 @@ struct WebView: UIViewRepresentable {
                     }
                 }
             };
-
-            function checkScreenState() {
-                const hasProfileBar = Array.from(document.querySelectorAll('*')).some(
+            function checkScreenAndProfile() {
+                const profileTextEl = Array.from(document.querySelectorAll('*')).find(
                     el => el.children.length === 0 && el.textContent && el.textContent.trim() === 'Мой профиль'
                 );
-                window.webkit.messageHandlers.anywayBridge.postMessage({
-                    type: 'screenState',
-                    isChatList: hasProfileBar
-                });
-            }
 
-            let lastNotifiedSignature = '';
-            function watchIncomingMessages() {
-                const replyBanner = Array.from(document.querySelectorAll('*')).find(
-                    el => el.children.length === 0 && el.textContent && el.textContent.includes('Вам ответили')
-                );
-                if (replyBanner) {
-                    const sig = 'reply:' + replyBanner.textContent.trim();
-                    if (sig !== lastNotifiedSignature) {
-                        lastNotifiedSignature = sig;
-                        window.webkit.messageHandlers.anywayBridge.postMessage({
-                            type: 'notify',
-                            title: 'Новый ответ в Anyway',
-                            body: replyBanner.textContent.trim()
-                        });
+                const inputs = Array.from(document.querySelectorAll('textarea, input[type="text"], [contenteditable="true"]'));
+                const hasBottomMessageInput = inputs.some(inp => {
+                    const r = inp.getBoundingClientRect();
+                    const ph = (inp.getAttribute('placeholder') || '').toLowerCase();
+                    return r.width > 0 && r.height > 0 && r.bottom > window.innerHeight - 130 && !ph.includes('поиск');
+                });
+
+                let isChatListVisible = false;
+                if (profileTextEl && !hasBottomMessageInput) {
+                    const bar = profileTextEl.closest('div[class]')?.parentElement || profileTextEl.parentElement;
+                    if (bar) {
+                        const rect = bar.getBoundingClientRect();
+                        if (rect.width > 100 && rect.left >= -20 && rect.right <= window.innerWidth + 20 && rect.bottom > window.innerHeight - 120) {
+                            isChatListVisible = true;
+
+                            const img = bar.querySelector('img');
+                            const avatarSrc = img ? img.src : '';
+                            const lines = bar.innerText.split('\\n').map(s => s.trim()).filter(s => s && s !== 'Мой профиль');
+                            const nick = lines.length > 0 ? lines[0] : '';
+
+                            window.webkit.messageHandlers.anywayBridge.postMessage({
+                                type: 'profileData',
+                                avatar: avatarSrc,
+                                nickname: nick
+                            });
+                        }
                     }
                 }
 
-                const badges = document.querySelectorAll('[class*="badge"], [class*="unread"], [class*="count"]');
-                badges.forEach(badge => {
-                    const num = parseInt(badge.textContent.trim(), 10);
-                    if (!isNaN(num) && num > 0) {
-                        const row = badge.closest('div[class*="chat"], a, li') || badge.parentElement?.parentElement;
-                        if (row) {
-                            const text = row.innerText.replace(/\\n+/g, ' — ').trim();
-                            const sig = 'msg:' + text;
-                            if (sig !== lastNotifiedSignature && text.length > 2) {
-                                lastNotifiedSignature = sig;
-                                window.webkit.messageHandlers.anywayBridge.postMessage({
-                                    type: 'notify',
-                                    title: 'Новое сообщение',
-                                    body: text.slice(0, 120)
-                                });
+                window.webkit.messageHandlers.anywayBridge.postMessage({
+                    type: 'screenState',
+                    isChatList: isChatListVisible
+                });
+            }
+
+            const unreadState = new Map();
+            let bootTime = Date.now();
+
+            function watchIncomingMessages() {
+                const isWarmingUp = (Date.now() - bootTime) < 4000;
+                const currentCounts = new Map();
+
+                const allSpans = Array.from(document.querySelectorAll('span, div'));
+                allSpans.forEach(el => {
+                    if (el.children.length === 0) {
+                        const txt = el.textContent.trim();
+                        if (/^\\d{1,3}$/.test(txt) && parseInt(txt, 10) > 0) {
+                            const r = el.getBoundingClientRect();
+                            if (r.width >= 16 && r.width <= 45 && r.height >= 16 && r.height <= 36) {
+                                let row = el.parentElement;
+                                for (let i = 0; i < 4 && row; i++) {
+                                    if (row.getBoundingClientRect().width > window.innerWidth * 0.7 && row.getBoundingClientRect().height >= 50) {
+                                        break;
+                                    }
+                                    row = row.parentElement;
+                                }
+                                if (row) {
+                                    const lines = row.innerText.split('\\n').map(s => s.trim()).filter(Boolean);
+                                    const cleanLines = lines.filter(l => l !== txt && !/^\\d{1,2}:\\d{2}$/.test(l));
+                                    if (cleanLines.length >= 2) {
+                                        const sender = cleanLines[0];
+                                        const msgText = cleanLines.slice(1).join(' ');
+                                        const count = parseInt(txt, 10);
+                                        currentCounts.set(sender, { count, msgText });
+                                    }
+                                }
                             }
                         }
+                    }
+                });
+
+                currentCounts.forEach((data, sender) => {
+                    const prevCount = unreadState.get(sender) || 0;
+                    if (!isWarmingUp && data.count > prevCount) {
+                        window.webkit.messageHandlers.anywayBridge.postMessage({
+                            type: 'notify',
+                            title: sender,
+                            body: data.msgText
+                        });
+                    }
+                    unreadState.set(sender, data.count);
+                });
+
+                unreadState.forEach((_, sender) => {
+                    if (!currentCounts.has(sender)) {
+                        unreadState.set(sender, 0);
                     }
                 });
             }
 
             setInterval(() => {
                 bindLogo();
-                checkScreenState();
+                checkScreenAndProfile();
                 watchIncomingMessages();
-            }, 1200);
+            }, 1000);
         })();
         """
         config.userContentController.addUserScript(
@@ -551,11 +634,18 @@ struct WebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         var onOpenMods: () -> Void
         @Binding var isAtChatList: Bool
+        @Binding var userAvatarURL: String
+        @Binding var userNickname: String
         weak var webView: WKWebView?
 
-        init(onOpenMods: @escaping () -> Void, isAtChatList: Binding<Bool>) {
+        init(onOpenMods: @escaping () -> Void,
+             isAtChatList: Binding<Bool>,
+             userAvatarURL: Binding<String>,
+             userNickname: Binding<String>) {
             self.onOpenMods = onOpenMods
             self._isAtChatList = isAtChatList
+            self._userAvatarURL = userAvatarURL
+            self._userNickname = userNickname
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -575,6 +665,13 @@ struct WebView: UIViewRepresentable {
                             self.isAtChatList = isList
                         }
                     }
+                }
+            case "profileData":
+                let avatar = (dict["avatar"] as? String) ?? ""
+                let nick = (dict["nickname"] as? String) ?? ""
+                DispatchQueue.main.async {
+                    if !avatar.isEmpty { self.userAvatarURL = avatar }
+                    if !nick.isEmpty { self.userNickname = nick }
                 }
             case "hapticLight":
                 UIImpactFeedbackGenerator(style: .soft).impactOccurred()
