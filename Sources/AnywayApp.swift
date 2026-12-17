@@ -144,25 +144,32 @@ struct LiquidGlassDock: View {
     var onModsTap: () -> Void
     var onSettingsTap: () -> Void
 
+    private var initialLetter: String {
+        let trimmed = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "Мой профиль" { return "A" }
+        return String(trimmed.prefix(1)).uppercased()
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             Button(action: onProfileTap) {
                 HStack(spacing: 10) {
                     if let url = URL(string: avatarURL), !avatarURL.isEmpty {
                         AsyncImage(url: url) { phase in
-                            if let image = phase.image {
+                            switch phase {
+                            case .success(let image):
                                 image
                                     .resizable()
                                     .scaledToFill()
-                            } else {
-                                fallbackAvatar
+                            default:
+                                letterAvatar
                             }
                         }
                         .frame(width: 36, height: 36)
                         .clipShape(Circle())
-                        .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 0.8))
+                        .overlay(Circle().stroke(Color.white.opacity(0.3), lineWidth: 0.8))
                     } else {
-                        fallbackAvatar
+                        letterAvatar
                     }
 
                     VStack(alignment: .leading, spacing: 1) {
@@ -251,15 +258,22 @@ struct LiquidGlassDock: View {
         .shadow(color: .black.opacity(0.45), radius: 16, x: 0, y: 8)
     }
 
-    private var fallbackAvatar: some View {
+    private var letterAvatar: some View {
         ZStack {
             Circle()
-                .fill(LinearGradient(colors: [.purple, .pink], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .fill(
+                    LinearGradient(
+                        colors: [Color(red: 0.45, green: 0.22, blue: 0.85), Color(red: 0.85, green: 0.2, blue: 0.45)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
                 .frame(width: 36, height: 36)
-            Image(systemName: "person.fill")
-                .font(.system(size: 15, weight: .semibold))
+            Text(initialLetter)
+                .font(.system(size: 16, weight: .bold, design: .rounded))
                 .foregroundColor(.white)
         }
+        .overlay(Circle().stroke(Color.white.opacity(0.3), lineWidth: 0.8))
     }
 }
 
@@ -399,6 +413,51 @@ struct WebView: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
 
+        let wsHookJS = """
+        (function() {
+            const OrigWS = window.WebSocket;
+            const seenMsgIds = new Set();
+
+            window.WebSocket = function(url, protocols) {
+                const ws = protocols ? new OrigWS(url, protocols) : new OrigWS(url);
+                ws.addEventListener('message', function(event) {
+                    try {
+                        if (typeof event.data !== 'string' || !event.data.startsWith('{')) return;
+                        const payload = JSON.parse(event.data);
+                        const msg = payload.message || payload.data || payload;
+
+                        if (msg && typeof msg === 'object') {
+                            const text = msg.text || msg.content || msg.body;
+                            const id = msg.id || msg._id || msg.messageId;
+                            const isNewEvent = (payload.type || payload.event || '').toLowerCase().includes('message') ||
+                                               (payload.type || payload.event || '').toLowerCase().includes('new');
+
+                            if (text && typeof text === 'string' && text.trim().length > 0 && isNewEvent) {
+                                if (id && seenMsgIds.has(id)) return;
+                                if (id) seenMsgIds.add(id);
+
+                                const myNick = window.__anywayMyNick || '';
+                                const sender = msg.senderName || msg.username || msg.author?.username || msg.sender?.username || 'Новое сообщение';
+                                if (myNick && sender === myNick) return;
+
+                                window.webkit.messageHandlers.anywayBridge.postMessage({
+                                    type: 'notify',
+                                    title: sender,
+                                    body: text.trim()
+                                });
+                            }
+                        }
+                    } catch (e) {}
+                });
+                return ws;
+            };
+            window.WebSocket.prototype = OrigWS.prototype;
+        })();
+        """
+        config.userContentController.addUserScript(
+            WKUserScript(source: wsHookJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+
         let disableZoomJS = """
         (function() {
             var meta = document.querySelector('meta[name=viewport]');
@@ -414,7 +473,6 @@ struct WebView: UIViewRepresentable {
         config.userContentController.addUserScript(
             WKUserScript(source: disableZoomJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
         )
-
         let coreScriptsJS = """
         (function() {
             function bindLogo() {
@@ -453,38 +511,60 @@ struct WebView: UIViewRepresentable {
                     }
                 }
             };
-            function checkScreenAndProfile() {
-                const profileTextEl = Array.from(document.querySelectorAll('*')).find(
-                    el => el.children.length === 0 && el.textContent && el.textContent.trim() === 'Мой профиль'
-                );
 
-                const inputs = Array.from(document.querySelectorAll('textarea, input[type="text"], [contenteditable="true"]'));
-                const hasBottomMessageInput = inputs.some(inp => {
-                    const r = inp.getBoundingClientRect();
-                    const ph = (inp.getAttribute('placeholder') || '').toLowerCase();
-                    return r.width > 0 && r.height > 0 && r.bottom > window.innerHeight - 130 && !ph.includes('поиск');
+            function extractImageFromContainer(container) {
+                const imgs = Array.from(container.querySelectorAll('img'));
+                for (const img of imgs) {
+                    if (img.src && !img.src.includes('mark-') && img.width >= 20) {
+                        return img.src;
+                    }
+                }
+                const allDivs = Array.from(container.querySelectorAll('*'));
+                for (const d of allDivs) {
+                    const bg = window.getComputedStyle(d).backgroundImage;
+                    if (bg && bg.startsWith('url(')) {
+                        const match = bg.match(/url\\(["']?(.*?)["']?\\)/);
+                        if (match && match[1]) return match[1];
+                    }
+                }
+                return '';
+            }
+
+            function checkScreenAndProfile() {
+                const testX = window.innerWidth * 0.4;
+                const testY = window.innerHeight - 35;
+                const topElAtBottom = document.elementFromPoint(testX, testY);
+
+                let bottomBar = topElAtBottom;
+                let foundProfileBar = null;
+                for (let i = 0; i < 6 && bottomBar; i++) {
+                    if (bottomBar.innerText && bottomBar.innerText.includes('Мой профиль') && bottomBar.getBoundingClientRect().height < 120) {
+                        foundProfileBar = bottomBar;
+                        break;
+                    }
+                    bottomBar = bottomBar.parentElement;
+                }
+
+                const allInputs = Array.from(document.querySelectorAll('input, textarea, [contenteditable="true"]'));
+                const hasChatInput = allInputs.some(el => {
+                    const r = el.getBoundingClientRect();
+                    const ph = (el.getAttribute('placeholder') || '').toLowerCase();
+                    return r.width > 120 && r.height > 20 && r.top > window.innerHeight * 0.6 && !ph.includes('поиск');
                 });
 
-                let isChatListVisible = false;
-                if (profileTextEl && !hasBottomMessageInput) {
-                    const bar = profileTextEl.closest('div[class]')?.parentElement || profileTextEl.parentElement;
-                    if (bar) {
-                        const rect = bar.getBoundingClientRect();
-                        if (rect.width > 100 && rect.left >= -20 && rect.right <= window.innerWidth + 20 && rect.bottom > window.innerHeight - 120) {
-                            isChatListVisible = true;
+                const isChatListVisible = Boolean(foundProfileBar) && !hasChatInput;
 
-                            const img = bar.querySelector('img');
-                            const avatarSrc = img ? img.src : '';
-                            const lines = bar.innerText.split('\\n').map(s => s.trim()).filter(s => s && s !== 'Мой профиль');
-                            const nick = lines.length > 0 ? lines[0] : '';
+                if (foundProfileBar) {
+                    const avatarSrc = extractImageFromContainer(foundProfileBar);
+                    const lines = foundProfileBar.innerText.split('\\n').map(s => s.trim()).filter(s => s && s !== 'Мой профиль');
+                    const nick = lines.length > 0 ? lines[0] : '';
+                    if (nick) window.__anywayMyNick = nick;
 
-                            window.webkit.messageHandlers.anywayBridge.postMessage({
-                                type: 'profileData',
-                                avatar: avatarSrc,
-                                nickname: nick
-                            });
-                        }
-                    }
+                    window.webkit.messageHandlers.anywayBridge.postMessage({
+                        type: 'profileData',
+                        avatar: avatarSrc,
+                        nickname: nick
+                    });
                 }
 
                 window.webkit.messageHandlers.anywayBridge.postMessage({
@@ -493,66 +573,10 @@ struct WebView: UIViewRepresentable {
                 });
             }
 
-            const unreadState = new Map();
-            let bootTime = Date.now();
-
-            function watchIncomingMessages() {
-                const isWarmingUp = (Date.now() - bootTime) < 4000;
-                const currentCounts = new Map();
-
-                const allSpans = Array.from(document.querySelectorAll('span, div'));
-                allSpans.forEach(el => {
-                    if (el.children.length === 0) {
-                        const txt = el.textContent.trim();
-                        if (/^\\d{1,3}$/.test(txt) && parseInt(txt, 10) > 0) {
-                            const r = el.getBoundingClientRect();
-                            if (r.width >= 16 && r.width <= 45 && r.height >= 16 && r.height <= 36) {
-                                let row = el.parentElement;
-                                for (let i = 0; i < 4 && row; i++) {
-                                    if (row.getBoundingClientRect().width > window.innerWidth * 0.7 && row.getBoundingClientRect().height >= 50) {
-                                        break;
-                                    }
-                                    row = row.parentElement;
-                                }
-                                if (row) {
-                                    const lines = row.innerText.split('\\n').map(s => s.trim()).filter(Boolean);
-                                    const cleanLines = lines.filter(l => l !== txt && !/^\\d{1,2}:\\d{2}$/.test(l));
-                                    if (cleanLines.length >= 2) {
-                                        const sender = cleanLines[0];
-                                        const msgText = cleanLines.slice(1).join(' ');
-                                        const count = parseInt(txt, 10);
-                                        currentCounts.set(sender, { count, msgText });
-                                    }
-                                }
-                            }
-                        }
-                    }
-                });
-
-                currentCounts.forEach((data, sender) => {
-                    const prevCount = unreadState.get(sender) || 0;
-                    if (!isWarmingUp && data.count > prevCount) {
-                        window.webkit.messageHandlers.anywayBridge.postMessage({
-                            type: 'notify',
-                            title: sender,
-                            body: data.msgText
-                        });
-                    }
-                    unreadState.set(sender, data.count);
-                });
-
-                unreadState.forEach((_, sender) => {
-                    if (!currentCounts.has(sender)) {
-                        unreadState.set(sender, 0);
-                    }
-                });
-            }
-
             setInterval(() => {
                 bindLogo();
                 checkScreenAndProfile();
-                watchIncomingMessages();
-            }, 1000);
+            }, 600);
         })();
         """
         config.userContentController.addUserScript(
