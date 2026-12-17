@@ -8,15 +8,15 @@
       "bundleIdentifier": "ru.anywaychat.wrapper",
       "developerName": "Anyway Mod",
       "subtitle": "Кастомный клиент AnywayChat",
-      "localizedDescription": "Клиент AnywayChat с видео-заставкой, запретом зума, виброоткликом и встроенными модами.",
+      "localizedDescription": "Клиент AnywayChat с Liquid Glass островком, кастомным градиентом, виброоткликом и модами.",
       "iconURL": "https://anywaychat.ru",
       "tintColor": "#590d22",
       "versions": [
         {
-          "version": "1.0",
+          "version": "1.1",
           "date": "2026-12-17",
-          "size": 2103296,
-          "downloadURL": "https://github.com/glazovmatvei8-netizen/45e7345/releases/download/Anyway/Anyway.ipa"
+          "size": 2140822,
+          "downloadURL": "https://github.com/glazovmatvei8-netizen/45e7345/releases/download/124/Anyway.ipa"
         }
       ],
       "appPermissions": {
