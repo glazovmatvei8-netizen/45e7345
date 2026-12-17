@@ -1,0 +1,33 @@
+name: Anyway
+options:
+  bundleIdPrefix: ru.anywaychat
+  deploymentTarget:
+    iOS: "15.0"
+targets:
+  Anyway:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: Anyway
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSCameraUsageDescription: Камера нужна для фото и видео в чатах
+        NSMicrophoneUsageDescription: Микрофон нужен для голосовых сообщений и звонков
+        NSPhotoLibraryUsageDescription: Доступ к фото нужен, чтобы отправлять изображения
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ru.anywaychat.wrapper
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
