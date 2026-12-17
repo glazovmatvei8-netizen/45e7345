@@ -1,36 +1,32 @@
-name: Build unsigned IPA
-on:
-  workflow_dispatch:
-  push:
-    branches: [main]
-permissions:
-  contents: write
-jobs:
-  build:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Generate Xcode project
-        run: xcodegen generate
-      - name: Build (no signing)
-        run: |
-          xcodebuild -project Anyway.xcodeproj -scheme Anyway \
-            -configuration Release -sdk iphoneos -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
-      - name: Package IPA
-        run: |
-          mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/Anyway.app Payload/
-          zip -qr Anyway.ipa Payload
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Anyway-unsigned-ipa
-          path: Anyway.ipa
-      - name: Publish to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: Latest Build
-          files: Anyway.ipa
+{
+  "name": "Anyway Mod Repo",
+  "identifier": "ru.anywaychat.repo",
+  "sourceURL": "https://githubusercontent.com",
+  "apps": [
+    {
+      "name": "Anyway",
+      "bundleIdentifier": "ru.anywaychat.wrapper",
+      "developerName": "Anyway Mod",
+      "subtitle": "Кастомный клиент AnywayChat",
+      "localizedDescription": "Клиент AnywayChat с видео-заставкой, запретом зума, виброоткликом и встроенными модами.",
+      "iconURL": "https://anywaychat.ru",
+      "tintColor": "#590d22",
+      "versions": [
+        {
+          "version": "1.0",
+          "date": "2026-12-17",
+          "size": 1500000,
+          "downloadURL": "https://github.com"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSCameraUsageDescription": "Камера нужна для фото и видео в чатах",
+          "NSMicrophoneUsageDescription": "Микрофон нужен для голосовых сообщений и звонков",
+          "NSPhotoLibraryUsageDescription": "Доступ к фото нужен, чтобы отправлять изображения"
+        }
+      }
+    }
+  ]
+}
