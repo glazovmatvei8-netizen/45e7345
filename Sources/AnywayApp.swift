@@ -7,25 +7,72 @@ import UserNotifications
 struct AnywayApp: App {
     @State private var isSplashFinished = false
     @State private var showModMenu = false
-    @AppStorage("mod_custom_theme") private var customTheme = false
+    @State private var isAtChatList = true
+
+    @AppStorage("mod_custom_theme") private var customTheme = true
+    @AppStorage("mod_liquid_glass") private var liquidGlass = true
     @AppStorage("mod_anti_delete") private var antiDelete = true
+    @AppStorage("mod_dock_enabled") private var dockEnabled = true
+
+    @AppStorage("grad_color_1") private var gradHex1 = "#0D1B3E"
+    @AppStorage("grad_color_2") private var gradHex2 = "#3A0CA3"
+    @AppStorage("grad_color_3") private var gradHex3 = "#590D22"
+
+    @StateObject private var webBridge = WebBridgeController()
 
     var body: some Scene {
         WindowGroup {
-            ZStack {
-                Color(red: 6/255, green: 5/255, blue: 15/255).ignoresSafeArea()
+            ZStack(alignment: .bottom) {
+                if customTheme {
+                    LinearGradient(
+                        colors: [Color(hex: gradHex1), Color(hex: gradHex2), Color(hex: gradHex3)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .ignoresSafeArea()
+                } else {
+                    Color(red: 6/255, green: 5/255, blue: 15/255)
+                        .ignoresSafeArea()
+                }
 
                 WebView(
                     url: URL(string: "https://anywaychat.ru")!,
+                    bridge: webBridge,
                     customTheme: $customTheme,
+                    liquidGlass: $liquidGlass,
                     antiDelete: $antiDelete,
+                    dockEnabled: $dockEnabled,
+                    gradHex1: $gradHex1,
+                    gradHex2: $gradHex2,
+                    gradHex3: $gradHex3,
+                    isAtChatList: $isAtChatList,
                     onOpenMods: {
-                        let generator = UIImpactFeedbackGenerator(style: .medium)
-                        generator.impactOccurred()
+                        haptic(.medium)
                         showModMenu = true
                     }
                 )
                 .opacity(isSplashFinished ? 1 : 0)
+
+                if isSplashFinished && dockEnabled && isAtChatList {
+                    LiquidGlassDock(
+                        liquidGlass: liquidGlass,
+                        onProfileTap: {
+                            haptic(.light)
+                            webBridge.triggerAction("openProfile")
+                        },
+                        onModsTap: {
+                            haptic(.medium)
+                            showModMenu = true
+                        },
+                        onSettingsTap: {
+                            haptic(.light)
+                            webBridge.triggerAction("openSettings")
+                        }
+                    )
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 8)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
 
                 if !isSplashFinished {
                     SplashVideoView {
@@ -38,26 +85,199 @@ struct AnywayApp: App {
             }
             .preferredColorScheme(.dark)
             .sheet(isPresented: $showModMenu) {
-                ModMenuView(customTheme: $customTheme, antiDelete: $antiDelete)
+                ModMenuView(
+                    customTheme: $customTheme,
+                    liquidGlass: $liquidGlass,
+                    antiDelete: $antiDelete,
+                    dockEnabled: $dockEnabled,
+                    gradHex1: $gradHex1,
+                    gradHex2: $gradHex2,
+                    gradHex3: $gradHex3
+                )
             }
             .onAppear {
-                UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+                requestNotifications()
             }
         }
+    }
+
+    private func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
+        UIImpactFeedbackGenerator(style: style).impactOccurred()
+    }
+
+    private func requestNotifications() {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = NotificationDelegate.shared
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    }
+}
+
+final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = NotificationDelegate()
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound, .badge])
+    }
+}
+
+final class WebBridgeController: ObservableObject {
+    weak var webView: WKWebView?
+
+    func triggerAction(_ action: String) {
+        let js = "window.__anywayNativeAction && window.__anywayNativeAction('\(action)');"
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+}
+struct LiquidGlassDock: View {
+    let liquidGlass: Bool
+    var onProfileTap: () -> Void
+    var onModsTap: () -> Void
+    var onSettingsTap: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: onProfileTap) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle()
+                            .fill(LinearGradient(colors: [.purple, .pink], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 34, height: 34)
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Мой профиль")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                        Text("AnywayChat")
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.65))
+                    }
+                }
+                .padding(.vertical, 6)
+                .padding(.horizontal, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+
+            Button(action: onModsTap) {
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 13, weight: .bold))
+                    Text("Mods")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.white.opacity(0.14))
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule().stroke(Color.white.opacity(0.25), lineWidth: 0.7)
+                )
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onSettingsTap) {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundColor(.white.opacity(0.9))
+                    .frame(width: 38, height: 38)
+                    .background(Color.white.opacity(0.1))
+                    .clipShape(Circle())
+                    .overlay(
+                        Circle().stroke(Color.white.opacity(0.2), lineWidth: 0.7)
+                    )
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            Group {
+                if liquidGlass {
+                    Capsule()
+                        .fill(.ultraThinMaterial)
+                        .overlay(
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(0.18), Color.white.opacity(0.03)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                        )
+                } else {
+                    Capsule()
+                        .fill(Color(red: 22/255, green: 20/255, blue: 34/255).opacity(0.95))
+                }
+            }
+        )
+        .overlay(
+            Capsule()
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(liquidGlass ? 0.45 : 0.15), Color.white.opacity(0.08)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
+        )
+        .shadow(color: .black.opacity(0.45), radius: 16, x: 0, y: 8)
     }
 }
 
 struct ModMenuView: View {
     @Binding var customTheme: Bool
+    @Binding var liquidGlass: Bool
     @Binding var antiDelete: Bool
+    @Binding var dockEnabled: Bool
+    @Binding var gradHex1: String
+    @Binding var gradHex2: String
+    @Binding var gradHex3: String
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationView {
             List {
-                Section(header: Text("Внешний вид"), footer: Text("Изменения применятся сразу после закрытия меню.")) {
-                    Toggle("Сине-бордовый градиент", isOn: $customTheme)
+                Section(header: Text("Интерфейс и стиль")) {
+                    Toggle("Liquid Glass (Жидкое стекло)", isOn: $liquidGlass)
+                        .onChange(of: liquidGlass) { _ in haptic() }
+
+                    Toggle("Стеклянный островок снизу", isOn: $dockEnabled)
+                        .onChange(of: dockEnabled) { _ in haptic() }
+
+                    Toggle("Кастомный градиент фона", isOn: $customTheme)
                         .onChange(of: customTheme) { _ in haptic() }
+
+                    if customTheme {
+                        ColorPicker("Цвет 1 (верх)", selection: Binding(
+                            get: { Color(hex: gradHex1) },
+                            set: { gradHex1 = $0.toHex() }
+                        ))
+                        ColorPicker("Цвет 2 (середина)", selection: Binding(
+                            get: { Color(hex: gradHex2) },
+                            set: { gradHex2 = $0.toHex() }
+                        ))
+                        ColorPicker("Цвет 3 (низ)", selection: Binding(
+                            get: { Color(hex: gradHex3) },
+                            set: { gradHex3 = $0.toHex() }
+                        ))
+
+                        Button("Сбросить цвета по умолчанию") {
+                            haptic()
+                            gradHex1 = "#0D1B3E"
+                            gradHex2 = "#3A0CA3"
+                            gradHex3 = "#590D22"
+                        }
+                        .foregroundColor(.pink)
+                    }
                 }
 
                 Section(header: Text("Функции чата")) {
@@ -83,6 +303,7 @@ struct ModMenuView: View {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 }
+
 struct SplashVideoView: UIViewRepresentable {
     var onFinished: () -> Void
 
@@ -119,15 +340,21 @@ struct SplashVideoView: UIViewRepresentable {
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     }
 }
-
 struct WebView: UIViewRepresentable {
     let url: URL
+    @ObservedObject var bridge: WebBridgeController
     @Binding var customTheme: Bool
+    @Binding var liquidGlass: Bool
     @Binding var antiDelete: Bool
+    @Binding var dockEnabled: Bool
+    @Binding var gradHex1: String
+    @Binding var gradHex2: String
+    @Binding var gradHex3: String
+    @Binding var isAtChatList: Bool
     var onOpenMods: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onOpenMods: onOpenMods)
+        Coordinator(onOpenMods: onOpenMods, isAtChatList: $isAtChatList)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -151,7 +378,7 @@ struct WebView: UIViewRepresentable {
             WKUserScript(source: disableZoomJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
         )
 
-        let hookUIJS = """
+        let coreScriptsJS = """
         (function() {
             function bindLogo() {
                 const candidates = document.querySelectorAll('img[src*="mark"], header img, a[href="/"], [class*="logo"], [class*="brand"]');
@@ -174,13 +401,81 @@ struct WebView: UIViewRepresentable {
                 }
             }, { passive: true });
 
-            setInterval(bindLogo, 1500);
-            bindLogo();
+            window.__anywayNativeAction = function(action) {
+                const allEls = Array.from(document.querySelectorAll('div, button, a, span'));
+                if (action === 'openProfile') {
+                    const profileEl = allEls.find(el => el.textContent && el.textContent.trim() === 'Мой профиль');
+                    if (profileEl) {
+                        const clickable = profileEl.closest('button, a, [role="button"], div[class]') || profileEl;
+                        clickable.click();
+                    }
+                } else if (action === 'openSettings') {
+                    const gear = document.querySelector('svg[data-lucide="settings"], [class*="settings"], button:last-child');
+                    if (gear) {
+                        (gear.closest('button, a, [role="button"]') || gear).click();
+                    }
+                }
+            };
+
+            function checkScreenState() {
+                const hasProfileBar = Array.from(document.querySelectorAll('*')).some(
+                    el => el.children.length === 0 && el.textContent && el.textContent.trim() === 'Мой профиль'
+                );
+                window.webkit.messageHandlers.anywayBridge.postMessage({
+                    type: 'screenState',
+                    isChatList: hasProfileBar
+                });
+            }
+
+            let lastNotifiedSignature = '';
+            function watchIncomingMessages() {
+                const replyBanner = Array.from(document.querySelectorAll('*')).find(
+                    el => el.children.length === 0 && el.textContent && el.textContent.includes('Вам ответили')
+                );
+                if (replyBanner) {
+                    const sig = 'reply:' + replyBanner.textContent.trim();
+                    if (sig !== lastNotifiedSignature) {
+                        lastNotifiedSignature = sig;
+                        window.webkit.messageHandlers.anywayBridge.postMessage({
+                            type: 'notify',
+                            title: 'Новый ответ в Anyway',
+                            body: replyBanner.textContent.trim()
+                        });
+                    }
+                }
+
+                const badges = document.querySelectorAll('[class*="badge"], [class*="unread"], [class*="count"]');
+                badges.forEach(badge => {
+                    const num = parseInt(badge.textContent.trim(), 10);
+                    if (!isNaN(num) && num > 0) {
+                        const row = badge.closest('div[class*="chat"], a, li') || badge.parentElement?.parentElement;
+                        if (row) {
+                            const text = row.innerText.replace(/\\n+/g, ' — ').trim();
+                            const sig = 'msg:' + text;
+                            if (sig !== lastNotifiedSignature && text.length > 2) {
+                                lastNotifiedSignature = sig;
+                                window.webkit.messageHandlers.anywayBridge.postMessage({
+                                    type: 'notify',
+                                    title: 'Новое сообщение',
+                                    body: text.slice(0, 120)
+                                });
+                            }
+                        }
+                    }
+                });
+            }
+
+            setInterval(() => {
+                bindLogo();
+                checkScreenState();
+                watchIncomingMessages();
+            }, 1200);
         })();
         """
         config.userContentController.addUserScript(
-            WKUserScript(source: hookUIJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+            WKUserScript(source: coreScriptsJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
         )
+
         if let modURL = Bundle.main.url(forResource: "mod", withExtension: "js"),
            let modSource = try? String(contentsOf: modURL, encoding: .utf8) {
             config.userContentController.addUserScript(
@@ -207,6 +502,7 @@ struct WebView: UIViewRepresentable {
 
         let web = WKWebView(frame: .zero, configuration: config)
         context.coordinator.webView = web
+        bridge.webView = web
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
         web.allowsBackForwardNavigationGestures = true
@@ -218,37 +514,48 @@ struct WebView: UIViewRepresentable {
         web.load(URLRequest(url: url))
         return web
     }
-
     func updateUIView(_ uiView: WKWebView, context: Context) {
-        let themeJS = customTheme ? """
+        let styleJS = """
         (function() {
-            let st = document.getElementById('anyway-custom-theme');
+            let st = document.getElementById('anyway-dynamic-mods');
             if (!st) {
                 st = document.createElement('style');
-                st.id = 'anyway-custom-theme';
+                st.id = 'anyway-dynamic-mods';
                 document.head.appendChild(st);
             }
-            st.textContent = `
-                body, #root, main {
-                    background: linear-gradient(135deg, #0d1b3e 0%, #3a0ca3 45%, #590d22 100%) !important;
+
+            let css = '';
+
+            if (\(customTheme)) {
+                css += `html, body, #root, main, [class*="app"], [class*="layout"], [class*="sidebar"], [class*="chat-list"] { background: transparent !important; background-color: transparent !important; } body { background-image: linear-gradient(135deg, \(gradHex1) 0%, \(gradHex2) 50%, \(gradHex3) 100%) !important; background-attachment: fixed !important; }`;
+            }
+
+            if (\(liquidGlass)) {
+                css += `input, [class*="search"], [class*="banner"], [class*="reply"], [class*="modal"], [class*="card"] { background: rgba(255, 255, 255, 0.08) !important; backdrop-filter: blur(18px) saturate(180%) !important; -webkit-backdrop-filter: blur(18px) saturate(180%) !important; border: 1px solid rgba(255, 255, 255, 0.16) !important; }`;
+            }
+
+            st.textContent = css;
+
+            const allBottomCandidates = Array.from(document.querySelectorAll('div, footer, nav'));
+            allBottomCandidates.forEach(el => {
+                if (el.innerText && el.innerText.includes('Мой профиль') && el.getBoundingClientRect().bottom > window.innerHeight - 100 && el.getBoundingClientRect().height < 110) {
+                    el.style.opacity = \(dockEnabled) ? '0' : '1';
+                    el.style.pointerEvents = \(dockEnabled) ? 'none' : 'auto';
                 }
-            `;
-        })();
-        """ : """
-        (function() {
-            let st = document.getElementById('anyway-custom-theme');
-            if (st) st.remove();
+            });
         })();
         """
-        uiView.evaluateJavaScript(themeJS, completionHandler: nil)
+        uiView.evaluateJavaScript(styleJS, completionHandler: nil)
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         var onOpenMods: () -> Void
+        @Binding var isAtChatList: Bool
         weak var webView: WKWebView?
 
-        init(onOpenMods: @escaping () -> Void) {
+        init(onOpenMods: @escaping () -> Void, isAtChatList: Binding<Bool>) {
             self.onOpenMods = onOpenMods
+            self._isAtChatList = isAtChatList
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -260,6 +567,14 @@ struct WebView: UIViewRepresentable {
             case "openMods":
                 DispatchQueue.main.async {
                     self.onOpenMods()
+                }
+            case "screenState":
+                if let isList = dict["isChatList"] as? Bool {
+                    DispatchQueue.main.async {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            self.isAtChatList = isList
+                        }
+                    }
                 }
             case "hapticLight":
                 UIImpactFeedbackGenerator(style: .soft).impactOccurred()
@@ -307,5 +622,28 @@ struct WebView: UIViewRepresentable {
                      decisionHandler: @escaping (WKPermissionDecision) -> Void) {
             decisionHandler(origin.host.hasSuffix("anywaychat.ru") ? .grant : .prompt)
         }
+    }
+}
+
+extension Color {
+    init(hex: String) {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var int: UInt64 = 0
+        Scanner(string: cleaned).scanHexInt64(&int)
+        let r, g, b: UInt64
+        switch cleaned.count {
+        case 6:
+            (r, g, b) = ((int >> 16) & 0xFF, (int >> 8) & 0xFF, int & 0xFF)
+        default:
+            (r, g, b) = (13, 27, 62)
+        }
+        self.init(.sRGB, red: Double(r) / 255, green: Double(g) / 255, blue: Double(b) / 255, opacity: 1)
+    }
+
+    func toHex() -> String {
+        let uic = UIColor(self)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        uic.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "#%02X%02X%02X", Int(r * 255), Int(g * 255), Int(b * 255))
     }
 }
