@@ -423,7 +423,6 @@ struct WebView: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
 
-        // 1. Перехват входящих сообщений по WebSocket (без холостых уведомлений)
         let wsHookJS = """
         (function() {
             const OrigWS = window.WebSocket;
@@ -469,15 +468,12 @@ struct WebView: UIViewRepresentable {
             WKUserScript(source: wsHookJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         )
 
-        // 2. Подключаем локальный liquid-glass.min.js из бандла приложения
-        if let lgURL = Bundle.main.url(forResource: "liquid-glass.min", withExtension: "js"),
-           let lgSource = try? String(contentsOf: lgURL, encoding: .utf8) {
+        if let cachedLG = UserDefaults.standard.string(forKey: "cached_millkivey_lg_js"), !cachedLG.isEmpty {
             config.userContentController.addUserScript(
-                WKUserScript(source: lgSource, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+                WKUserScript(source: cachedLG, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
             )
         }
 
-        // 3. Запрет зума
         let disableZoomJS = """
         (function() {
             var meta = document.querySelector('meta[name=viewport]');
@@ -516,32 +512,58 @@ struct WebView: UIViewRepresentable {
                 }
             }, { passive: true });
 
+            function getNativeBottomBar() {
+                const profileEl = Array.from(document.querySelectorAll('*')).find(
+                    el => el.children.length === 0 && el.textContent && el.textContent.trim() === 'Мой профиль'
+                );
+                if (!profileEl) return null;
+                let parent = profileEl.parentElement;
+                for (let i = 0; i < 5 && parent; i++) {
+                    const r = parent.getBoundingClientRect();
+                    if (r.width > window.innerWidth * 0.75 && r.height >= 44 && r.height <= 115) {
+                        return parent;
+                    }
+                    parent = parent.parentElement;
+                }
+                return profileEl.parentElement;
+            }
+
             window.__anywayNativeAction = function(action) {
-                const allEls = Array.from(document.querySelectorAll('div, button, a, span'));
+                const bar = getNativeBottomBar();
+                if (!bar) return;
+
                 if (action === 'openProfile') {
-                    const profileEl = allEls.find(el => el.textContent && el.textContent.trim() === 'Мой профиль');
-                    if (profileEl) {
-                        const clickable = profileEl.closest('button, a, [role="button"], div[class]') || profileEl;
-                        clickable.click();
+                    const profileText = Array.from(bar.querySelectorAll('*')).find(
+                        el => el.textContent && el.textContent.includes('Мой профиль')
+                    );
+                    if (profileText) {
+                        (profileText.closest('button, a, [role="button"]') || bar.firstElementChild || profileText).click();
                     }
                 } else if (action === 'openSettings') {
-                    const gear = document.querySelector('svg[data-lucide="settings"], [class*="settings"], button:last-child');
-                    if (gear) {
-                        (gear.closest('button, a, [role="button"]') || gear).click();
+                    const buttons = Array.from(bar.querySelectorAll('button, a, [role="button"]'));
+                    if (buttons.length > 0) {
+                        buttons.sort((a, b) => b.getBoundingClientRect().left - a.getBoundingClientRect().left);
+                        buttons[0].click();
+                    } else {
+                        const svgs = Array.from(bar.querySelectorAll('svg'));
+                        if (svgs.length > 0) {
+                            svgs.sort((a, b) => b.getBoundingClientRect().left - a.getBoundingClientRect().left);
+                            svgs[0].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+                        }
                     }
                 }
             };
 
-            function extractImageFromContainer(container) {
-                const imgs = Array.from(container.querySelectorAll('img'));
+            function extractAvatar(bar) {
+                const imgs = Array.from(bar.querySelectorAll('img'));
                 for (const img of imgs) {
-                    if (img.src && !img.src.includes('mark-') && img.width >= 20) {
+                    if (img.src && !img.src.includes('mark-')) {
                         return img.src;
                     }
                 }
-                const allDivs = Array.from(container.querySelectorAll('*'));
-                for (const d of allDivs) {
-                    const bg = window.getComputedStyle(d).backgroundImage;
+                const allEls = Array.from(bar.querySelectorAll('*'));
+                for (const el of allEls) {
+                    const bg = window.getComputedStyle(el).backgroundImage;
                     if (bg && bg.startsWith('url(')) {
                         const match = bg.match(/url\\(["']?(.*?)["']?\\)/);
                         if (match && match[1]) return match[1];
@@ -551,35 +573,32 @@ struct WebView: UIViewRepresentable {
             }
 
             function checkScreenAndProfile() {
-                const profileEl = Array.from(document.querySelectorAll('*')).find(
-                    el => el.children.length === 0 && el.textContent && el.textContent.trim() === 'Мой профиль'
-                );
+                const bar = getNativeBottomBar();
 
-                let isChatListVisible = false;
-                let foundBar = null;
-
-                if (profileEl) {
-                    const r = profileEl.getBoundingClientRect();
-                    if (r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= window.innerWidth) {
-                        isChatListVisible = true;
-                        foundBar = profileEl.closest('div[class]')?.parentElement || profileEl.parentElement;
-                    }
-                }
+                const topLeftButtons = Array.from(document.querySelectorAll('button, a, [role="button"]')).filter(btn => {
+                    const r = btn.getBoundingClientRect();
+                    return r.width > 10 && r.width < 80 && r.height > 10 && r.height < 80 && r.left >= 0 && r.left < 65 && r.top >= 0 && r.top < 110;
+                });
+                const hasBackButton = topLeftButtons.some(btn => btn.querySelector('svg') !== null);
 
                 const allInputs = Array.from(document.querySelectorAll('input, textarea, [contenteditable="true"]'));
                 const hasChatInput = allInputs.some(el => {
                     const r = el.getBoundingClientRect();
                     const ph = (el.getAttribute('placeholder') || '').toLowerCase();
-                    return r.width > 120 && r.height > 20 && r.top > window.innerHeight * 0.55 && !ph.includes('поиск');
+                    return r.width > 100 && r.height > 18 && r.top > window.innerHeight * 0.5 && !ph.includes('поиск');
                 });
 
-                if (hasChatInput) {
-                    isChatListVisible = false;
+                let isChatListVisible = false;
+                if (bar && !hasBackButton && !hasChatInput) {
+                    const r = bar.getBoundingClientRect();
+                    if (r.width > 150 && r.left >= -10 && r.right <= window.innerWidth + 10 && r.bottom > window.innerHeight - 130) {
+                        isChatListVisible = true;
+                    }
                 }
 
-                if (foundBar) {
-                    const avatarSrc = extractImageFromContainer(foundBar);
-                    const lines = foundBar.innerText.split('\\n').map(s => s.trim()).filter(s => s && s !== 'Мой профиль');
+                if (bar) {
+                    const avatarSrc = extractAvatar(bar);
+                    const lines = bar.innerText.split('\\n').map(s => s.trim()).filter(s => s && s !== 'Мой профиль');
                     const nick = lines.length > 0 ? lines[0] : '';
                     if (nick) window.__anywayMyNick = nick;
 
@@ -599,7 +618,7 @@ struct WebView: UIViewRepresentable {
             setInterval(() => {
                 bindLogo();
                 checkScreenAndProfile();
-            }, 600);
+            }, 400);
         })();
         """
         config.userContentController.addUserScript(
@@ -641,12 +660,48 @@ struct WebView: UIViewRepresentable {
         web.scrollView.backgroundColor = .clear
         web.scrollView.bounces = false
 
+        if let lgURL = URL(string: "https://githubusercontent.com") {
+            URLSession.shared.dataTask(with: lgURL) { data, _, _ in
+                if let data = data, let scriptText = String(data: data, encoding: .utf8), scriptText.contains("LiquidGlass") {
+                    UserDefaults.standard.set(scriptText, forKey: "cached_millkivey_lg_js")
+                    DispatchQueue.main.async {
+                        web.evaluateJavaScript(scriptText + "\nif (window.LiquidGlass && window.LiquidGlass.auto) { window.LiquidGlass.auto(); }", completionHandler: nil)
+                    }
+                }
+            }.resume()
+        }
+
         web.load(URLRequest(url: url))
         return web
     }
     func updateUIView(_ uiView: WKWebView, context: Context) {
         let styleJS = """
         (function() {
+            let bgCanvas = document.getElementById('anyway-wallpaper');
+            if (!bgCanvas) {
+                bgCanvas = document.createElement('canvas');
+                bgCanvas.id = 'anyway-wallpaper';
+                bgCanvas.width = 512;
+                bgCanvas.height = 1024;
+                bgCanvas.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:-10;pointer-events:none;';
+                document.body.prepend(bgCanvas);
+            }
+
+            if (\(customTheme)) {
+                const ctx = bgCanvas.getContext('2d');
+                const grad = ctx.createLinearGradient(0, 0, 512, 1024);
+                grad.addColorStop(0, '\(gradHex1)');
+                grad.addColorStop(0.5, '\(gradHex2)');
+                grad.addColorStop(1, '\(gradHex3)');
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, 512, 1024);
+                bgCanvas.style.display = 'block';
+                document.body.setAttribute('data-glass-source', '#anyway-wallpaper');
+            } else {
+                bgCanvas.style.display = 'none';
+                document.body.removeAttribute('data-glass-source');
+            }
+
             let st = document.getElementById('anyway-dynamic-mods');
             if (!st) {
                 st = document.createElement('style');
@@ -656,25 +711,29 @@ struct WebView: UIViewRepresentable {
 
             let css = '';
             if (\(customTheme)) {
-                css += `html, body, #root, main, [class*="app"], [class*="layout"], [class*="sidebar"], [class*="chat-list"] { background: transparent !important; background-color: transparent !important; } body { background-image: linear-gradient(135deg, \(gradHex1) 0%, \(gradHex2) 50%, \(gradHex3) 100%) !important; background-attachment: fixed !important; }`;
+                css += `html, body, #root, main, [class*="app"], [class*="layout"], [class*="sidebar"], [class*="chat-list"] { background: transparent !important; background-color: transparent !important; }`;
+            }
+
+            if (\(liquidGlass)) {
+                css += `
+                    header, [class*="header"], [class*="search"], [class*="banner"], [class*="reply"], [class*="modal"], [class*="card"] {
+                        --glass-bezel: 26;
+                        --glass-depth: 32;
+                        --glass-blur: 4;
+                        --glass-ior: 1.5;
+                        --glass-rainbow: 1.4;
+                        --glass-shine: 0.35;
+                    }
+                `;
             }
             st.textContent = css;
 
-            const glassPanels = document.querySelectorAll('[class*="search"], [class*="banner"], [class*="reply"], [class*="modal"], [class*="card"]');
+            const glassPanels = document.querySelectorAll('header, [class*="header"], [class*="search"], [class*="banner"], [class*="reply"], [class*="modal"], [class*="card"]');
             glassPanels.forEach(el => {
                 if (\(liquidGlass)) {
                     if (!el.hasAttribute('data-glass')) el.setAttribute('data-glass', 'panel');
                 } else {
                     el.removeAttribute('data-glass');
-                }
-            });
-
-            const headings = document.querySelectorAll('h1, h2');
-            headings.forEach(h => {
-                if (\(liquidGlass) && \(customTheme)) {
-                    if (!h.hasAttribute('data-glass')) h.setAttribute('data-glass', 'text');
-                } else {
-                    h.removeAttribute('data-glass');
                 }
             });
 
