@@ -667,7 +667,7 @@ struct WebView: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {
         let styleJS = """
         (function() {
-            let bgCanvas = document.getElementById('anyway-wallpaper');
+            var bgCanvas = document.getElementById('anyway-wallpaper');
             if (!bgCanvas) {
                 bgCanvas = document.createElement('canvas');
                 bgCanvas.id = 'anyway-wallpaper';
@@ -678,8 +678,8 @@ struct WebView: UIViewRepresentable {
             }
 
             if (\(customTheme)) {
-                const ctx = bgCanvas.getContext('2d');
-                const grad = ctx.createLinearGradient(0, 0, 512, 1024);
+                var ctx = bgCanvas.getContext('2d');
+                var grad = ctx.createLinearGradient(0, 0, 512, 1024);
                 grad.addColorStop(0, '\(gradHex1)');
                 grad.addColorStop(0.5, '\(gradHex2)');
                 grad.addColorStop(1, '\(gradHex3)');
@@ -692,34 +692,25 @@ struct WebView: UIViewRepresentable {
                 document.body.removeAttribute('data-glass-source');
             }
 
-            let st = document.getElementById('anyway-dynamic-mods');
+            var st = document.getElementById('anyway-dynamic-mods');
             if (!st) {
                 st = document.createElement('style');
                 st.id = 'anyway-dynamic-mods';
                 document.head.appendChild(st);
             }
 
-            let css = '';
+            var css = '';
             if (\(customTheme)) {
-                css += `html, body, #root, main, [class*="app"], [class*="layout"], [class*="sidebar"], [class*="chat-list"] { background: transparent !important; background-color: transparent !important; }`;
+                css += 'html, body, #root, main, [class*="app"], [class*="layout"], [class*="sidebar"], [class*="chat-list"] { background: transparent !important; background-color: transparent !important; }';
             }
 
             if (\(liquidGlass)) {
-                css += `
-                    header, [class*="header"], [class*="search"], [class*="banner"], [class*="reply"], [class*="modal"], [class*="card"] {
-                        --glass-bezel: 26;
-                        --glass-depth: 32;
-                        --glass-blur: 4;
-                        --glass-ior: 1.5;
-                        --glass-rainbow: 1.4;
-                        --glass-shine: 0.35;
-                    }
-                `;
+                css += 'header, [class*="header"], [class*="search"], [class*="banner"], [class*="reply"], [class*="modal"], [class*="card"] { --glass-bezel: 26; --glass-depth: 32; --glass-blur: 4; --glass-ior: 1.5; --glass-rainbow: 1.4; --glass-shine: 0.35; }';
             }
             st.textContent = css;
 
-            const glassPanels = document.querySelectorAll('header, [class*="header"], [class*="search"], [class*="banner"], [class*="reply"], [class*="modal"], [class*="card"]');
-            glassPanels.forEach(el => {
+            var glassPanels = document.querySelectorAll('header, [class*="header"], [class*="search"], [class*="banner"], [class*="reply"], [class*="modal"], [class*="card"]');
+            glassPanels.forEach(function(el) {
                 if (\(liquidGlass)) {
                     if (!el.hasAttribute('data-glass')) el.setAttribute('data-glass', 'panel');
                 } else {
@@ -734,8 +725,8 @@ struct WebView: UIViewRepresentable {
                 }
             }
 
-            const allBottomCandidates = Array.from(document.querySelectorAll('div, footer, nav'));
-            allBottomCandidates.forEach(el => {
+            var allBottomCandidates = Array.from(document.querySelectorAll('div, footer, nav'));
+            allBottomCandidates.forEach(function(el) {
                 if (el.innerText && el.innerText.includes('Мой профиль') && el.getBoundingClientRect().bottom > window.innerHeight - 100 && el.getBoundingClientRect().height < 110) {
                     el.style.opacity = \(dockEnabled) ? '0' : '1';
                     el.style.pointerEvents = \(dockEnabled) ? 'none' : 'auto';
