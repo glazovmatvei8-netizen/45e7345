@@ -14,6 +14,7 @@ struct AnywayApp: App {
 
     @AppStorage("mod_custom_theme") private var customTheme = true
     @AppStorage("mod_liquid_glass") private var liquidGlass = true
+    @AppStorage("mod_glass_sound") private var glassSound = true
     @AppStorage("mod_anti_delete") private var antiDelete = true
     @AppStorage("mod_dock_enabled") private var dockEnabled = true
 
@@ -43,6 +44,7 @@ struct AnywayApp: App {
                     bridge: webBridge,
                     customTheme: $customTheme,
                     liquidGlass: $liquidGlass,
+                    glassSound: $glassSound,
                     antiDelete: $antiDelete,
                     dockEnabled: $dockEnabled,
                     gradHex1: $gradHex1,
@@ -95,6 +97,7 @@ struct AnywayApp: App {
                 ModMenuView(
                     customTheme: $customTheme,
                     liquidGlass: $liquidGlass,
+                    glassSound: $glassSound,
                     antiDelete: $antiDelete,
                     dockEnabled: $dockEnabled,
                     gradHex1: $gradHex1,
@@ -280,6 +283,7 @@ struct LiquidGlassDock: View {
 struct ModMenuView: View {
     @Binding var customTheme: Bool
     @Binding var liquidGlass: Bool
+    @Binding var glassSound: Bool
     @Binding var antiDelete: Bool
     @Binding var dockEnabled: Bool
     @Binding var gradHex1: String
@@ -290,9 +294,14 @@ struct ModMenuView: View {
     var body: some View {
         NavigationView {
             List {
-                Section(header: Text("Интерфейс и стиль")) {
-                    Toggle("Liquid Glass (Жидкое стекло)", isOn: $liquidGlass)
+                Section(header: Text("Liquid Glass & Стиль")) {
+                    Toggle("Liquid Glass (преломление)", isOn: $liquidGlass)
                         .onChange(of: liquidGlass) { _ in haptic() }
+
+                    if liquidGlass {
+                        Toggle("Звук капель воды при нажатии", isOn: $glassSound)
+                            .onChange(of: glassSound) { _ in haptic() }
+                    }
 
                     Toggle("Стеклянный островок снизу", isOn: $dockEnabled)
                         .onChange(of: dockEnabled) { _ in haptic() }
@@ -389,6 +398,7 @@ struct WebView: UIViewRepresentable {
     @ObservedObject var bridge: WebBridgeController
     @Binding var customTheme: Bool
     @Binding var liquidGlass: Bool
+    @Binding var glassSound: Bool
     @Binding var antiDelete: Bool
     @Binding var dockEnabled: Bool
     @Binding var gradHex1: String
@@ -413,6 +423,7 @@ struct WebView: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
 
+        // 1. Перехват входящих сообщений по WebSocket (без холостых уведомлений)
         let wsHookJS = """
         (function() {
             const OrigWS = window.WebSocket;
@@ -458,6 +469,15 @@ struct WebView: UIViewRepresentable {
             WKUserScript(source: wsHookJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         )
 
+        // 2. Подключаем локальный liquid-glass.min.js из бандла приложения
+        if let lgURL = Bundle.main.url(forResource: "liquid-glass.min", withExtension: "js"),
+           let lgSource = try? String(contentsOf: lgURL, encoding: .utf8) {
+            config.userContentController.addUserScript(
+                WKUserScript(source: lgSource, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+            )
+        }
+
+        // 3. Запрет зума
         let disableZoomJS = """
         (function() {
             var meta = document.querySelector('meta[name=viewport]');
@@ -531,32 +551,35 @@ struct WebView: UIViewRepresentable {
             }
 
             function checkScreenAndProfile() {
-                const testX = window.innerWidth * 0.4;
-                const testY = window.innerHeight - 35;
-                const topElAtBottom = document.elementFromPoint(testX, testY);
+                const profileEl = Array.from(document.querySelectorAll('*')).find(
+                    el => el.children.length === 0 && el.textContent && el.textContent.trim() === 'Мой профиль'
+                );
 
-                let bottomBar = topElAtBottom;
-                let foundProfileBar = null;
-                for (let i = 0; i < 6 && bottomBar; i++) {
-                    if (bottomBar.innerText && bottomBar.innerText.includes('Мой профиль') && bottomBar.getBoundingClientRect().height < 120) {
-                        foundProfileBar = bottomBar;
-                        break;
+                let isChatListVisible = false;
+                let foundBar = null;
+
+                if (profileEl) {
+                    const r = profileEl.getBoundingClientRect();
+                    if (r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= window.innerWidth) {
+                        isChatListVisible = true;
+                        foundBar = profileEl.closest('div[class]')?.parentElement || profileEl.parentElement;
                     }
-                    bottomBar = bottomBar.parentElement;
                 }
 
                 const allInputs = Array.from(document.querySelectorAll('input, textarea, [contenteditable="true"]'));
                 const hasChatInput = allInputs.some(el => {
                     const r = el.getBoundingClientRect();
                     const ph = (el.getAttribute('placeholder') || '').toLowerCase();
-                    return r.width > 120 && r.height > 20 && r.top > window.innerHeight * 0.6 && !ph.includes('поиск');
+                    return r.width > 120 && r.height > 20 && r.top > window.innerHeight * 0.55 && !ph.includes('поиск');
                 });
 
-                const isChatListVisible = Boolean(foundProfileBar) && !hasChatInput;
+                if (hasChatInput) {
+                    isChatListVisible = false;
+                }
 
-                if (foundProfileBar) {
-                    const avatarSrc = extractImageFromContainer(foundProfileBar);
-                    const lines = foundProfileBar.innerText.split('\\n').map(s => s.trim()).filter(s => s && s !== 'Мой профиль');
+                if (foundBar) {
+                    const avatarSrc = extractImageFromContainer(foundBar);
+                    const lines = foundBar.innerText.split('\\n').map(s => s.trim()).filter(s => s && s !== 'Мой профиль');
                     const nick = lines.length > 0 ? lines[0] : '';
                     if (nick) window.__anywayMyNick = nick;
 
@@ -632,16 +655,35 @@ struct WebView: UIViewRepresentable {
             }
 
             let css = '';
-
             if (\(customTheme)) {
                 css += `html, body, #root, main, [class*="app"], [class*="layout"], [class*="sidebar"], [class*="chat-list"] { background: transparent !important; background-color: transparent !important; } body { background-image: linear-gradient(135deg, \(gradHex1) 0%, \(gradHex2) 50%, \(gradHex3) 100%) !important; background-attachment: fixed !important; }`;
             }
-
-            if (\(liquidGlass)) {
-                css += `input, [class*="search"], [class*="banner"], [class*="reply"], [class*="modal"], [class*="card"] { background: rgba(255, 255, 255, 0.08) !important; backdrop-filter: blur(18px) saturate(180%) !important; -webkit-backdrop-filter: blur(18px) saturate(180%) !important; border: 1px solid rgba(255, 255, 255, 0.16) !important; }`;
-            }
-
             st.textContent = css;
+
+            const glassPanels = document.querySelectorAll('[class*="search"], [class*="banner"], [class*="reply"], [class*="modal"], [class*="card"]');
+            glassPanels.forEach(el => {
+                if (\(liquidGlass)) {
+                    if (!el.hasAttribute('data-glass')) el.setAttribute('data-glass', 'panel');
+                } else {
+                    el.removeAttribute('data-glass');
+                }
+            });
+
+            const headings = document.querySelectorAll('h1, h2');
+            headings.forEach(h => {
+                if (\(liquidGlass) && \(customTheme)) {
+                    if (!h.hasAttribute('data-glass')) h.setAttribute('data-glass', 'text');
+                } else {
+                    h.removeAttribute('data-glass');
+                }
+            });
+
+            if (window.LiquidGlass) {
+                window.LiquidGlass.config.sound = (\(liquidGlass) && \(glassSound)) ? 0.5 : 0;
+                if (\(liquidGlass) && window.LiquidGlass.auto) {
+                    window.LiquidGlass.auto();
+                }
+            }
 
             const allBottomCandidates = Array.from(document.querySelectorAll('div, footer, nav'));
             allBottomCandidates.forEach(el => {
