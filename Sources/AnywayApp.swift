@@ -468,9 +468,10 @@ struct WebView: UIViewRepresentable {
             WKUserScript(source: wsHookJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         )
 
-        if let cachedLG = UserDefaults.standard.string(forKey: "cached_millkivey_lg_js"), !cachedLG.isEmpty {
+        if let lgURL = Bundle.main.url(forResource: "liquid-glass.min", withExtension: "js"),
+           let lgSource = try? String(contentsOf: lgURL, encoding: .utf8) {
             config.userContentController.addUserScript(
-                WKUserScript(source: cachedLG, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+                WKUserScript(source: lgSource, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
             )
         }
 
@@ -659,17 +660,6 @@ struct WebView: UIViewRepresentable {
         web.backgroundColor = .clear
         web.scrollView.backgroundColor = .clear
         web.scrollView.bounces = false
-
-        if let lgURL = URL(string: "https://githubusercontent.com") {
-            URLSession.shared.dataTask(with: lgURL) { data, _, _ in
-                if let data = data, let scriptText = String(data: data, encoding: .utf8), scriptText.contains("LiquidGlass") {
-                    UserDefaults.standard.set(scriptText, forKey: "cached_millkivey_lg_js")
-                    DispatchQueue.main.async {
-                        web.evaluateJavaScript(scriptText + "\nif (window.LiquidGlass && window.LiquidGlass.auto) { window.LiquidGlass.auto(); }", completionHandler: nil)
-                    }
-                }
-            }.resume()
-        }
 
         web.load(URLRequest(url: url))
         return web
